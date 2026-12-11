@@ -32,6 +32,27 @@ label.field{display:block;color:var(--muted);font-size:13px;margin:10px 0 5px}in
 </section>
 <section class="card"><h2>Éves kedvezményes keret figyelése</h2><div class="grid"><div><small>Éves keret</small><div class="value">1 729 m³</div></div><div><small>Augusztus 1. óta (becsült)</small><div class="value" id="used">364,712 m³</div></div></div><div class="bar"><span id="budgetBar" style="width:21.1%"></span></div><div class="grid"><strong id="budgetPct">21,1% felhasználva</strong><strong class="green" id="remaining">1 364,3 m³ maradt</strong></div><p class="hint">Tájékoztató, éves keretarányos becslés; nem az MVM hivatalos havi/napi kedvezményes elszámolása.</p></section>
 <section class="card"><h2>Mért fogyasztási trend</h2><canvas id="historyChart" width="760" height="190" aria-label="Mért fogyasztási trend"></canvas></section>
+<section class="card" id="invoiceCard">
+<h2>Gázszámla beolvasása</h2>
+<p class="hint">Töltsd fel az MVM PDF-számlát. A rendszer kiolvassa az elszámolási időszakot, mérőállásokat, fogyasztást és a korrekciós adatokat. Mentés előtt ellenőrizheted az eredményt.</p>
+<label class="field" for="invoiceFile">Számla PDF-fájl</label>
+<input id="invoiceFile" type="file" accept="application/pdf,.pdf">
+<div id="invoiceStatus" class="hint" style="margin-top:10px">Első körben szöveges PDF-számlák feldolgozása támogatott.</div>
+<div id="invoicePreview" class="result" hidden>
+<strong class="green">Kiolvasott számlaadatok</strong>
+<div class="grid" style="margin-top:10px">
+<div><small>Időszak</small><div class="value" id="invPeriod">—</div></div>
+<div><small>Fogyasztás</small><div class="value" id="invUsage">—</div></div>
+<div><small>Induló mérőállás</small><div class="value" id="invStart">—</div></div>
+<div><small>Záró mérőállás</small><div class="value" id="invEnd">—</div></div>
+<div><small>Korrigált mennyiség</small><div class="value" id="invCorrected">—</div></div>
+<div><small>Hőmennyiség</small><div class="value" id="invMJ">—</div></div>
+</div>
+<p class="hint" id="invNote"></p>
+<div class="actions"><button id="saveInvoice">Számlaadatok mentése</button><button class="secondary" id="cancelInvoice">Mégse</button></div>
+</div>
+<div id="invoiceHistory" class="hint" style="margin-top:12px"></div>
+</section>
 <section class="card"><h2>Mérési napló</h2><div class="grid"><div><label class="field" for="date">Dátum</label><input id="date" type="date"></div><div><label class="field" for="meter">Mérőállás (m³)</label><input id="meter" type="number" step=".001" placeholder="11756.790"></div><div><label class="field" for="flow">Előremenő (°C)</label><input id="flow" type="number" value="63"></div><div><label class="field" for="room">Beltéri hőmérséklet (°C)</label><input id="room" type="number" step=".1" value="22"></div></div>
 <label class="field" for="note">Megjegyzés</label><input id="note" type="text" placeholder="pl. hidegebb időszak">
 <div class="actions"><button id="add">Mérés mentése</button><button class="secondary" id="export">Exportálás</button><button class="secondary" id="importBtn">Importálás</button><input id="file" type="file" accept="application/json" hidden></div>
@@ -58,4 +79,56 @@ $("export").onclick=()=>{let a=document.createElement("a"),u=URL.createObjectURL
 $("importBtn").onclick=()=>$("file").click();$("file").onchange=async e=>{try{let v=JSON.parse(await e.target.files[0].text());if(!Array.isArray(v))throw 0;data=v;localStorage.setItem("gastracker_readings",JSON.stringify(data));render()}catch{alert("Hibás JSON fájl")}};
 $("reset").onclick=()=>{if(confirm("Visszaállítod az alap mérési adatokat?")){data=initial.slice();localStorage.setItem("gastracker_readings",JSON.stringify(data));render()}};
 $("date").value=new Date().toISOString().slice(0,10);render();
+
+let pendingInvoice=null;
+let invoices=JSON.parse(localStorage.getItem("gastracker_invoices")||"[]");
+function invoiceTextNorm(s){return s.replace(/\\u00a0/g," ").replace(/[ \\t]+/g," ").replace(/,/g,",");}
+function findNum(s){return s.replace(/ /g,"").replace(",",".");}
+function parseMvmInvoice(txt){
+ const t=invoiceTextNorm(txt);
+ const period=t.match(/(20\\d{2})\\.(\\d{1,2})\\.(\\d{1,2})\\.\\s*[-–]\\s*(20\\d{2})\\.(\\d{1,2})\\.(\\d{1,2})\\.?/);
+ if(!period) throw new Error("Nem találom az elszámolási időszakot.");
+ const row=t.match(/(20\\d{2}\\.\\d{1,2}\\.\\d{1,2}\\.\\s*[-–]\\s*20\\d{2}\\.\\d{1,2}\\.\\d{1,2}\\.?)\\s+([\\d ]+)\\s+([\\d ]+)\\s+(?:Dikt|Becs|Leol|EII)\\s+([\\d ]+)\\s+([\\d,]+)\\s+([\\d,]+)\\s+([\\d,]+)\\s+([\\d ]+)/i);
+ if(!row) throw new Error("Nem sikerült kiolvasni a mérőállásokat tartalmazó sort. Ellenőrizd, hogy MVM földgázszámla-e.");
+ const num=v=>Number(String(v).replace(/\\s/g,"").replace(",","."));
+ const start=num(row[2]),end=num(row[3]),usage=num(row[4]),factor=num(row[5]),corrected=num(row[6]),heating=num(row[7]),mj=num(row[8]);
+ if(!Number.isFinite(end)||!Number.isFinite(usage)||end<start)throw new Error("A kiolvasott mérőadatok nem érvényesek.");
+ return {periodStart:period[1]+"-"+period[2].padStart(2,"0")+"-"+period[3].padStart(2,"0"),periodEnd:period[4]+"-"+period[5].padStart(2,"0")+"-"+period[6].padStart(2,"0"),start,end,usage,factor,corrected,heating,mj,invoiceNo:(t.match(/Számla sorszáma:\\s*(\\d+)/i)||[])[1]||"",source:"MVM PDF"};
+}
+async function loadPdfJs(){
+ if(window.pdfjsLib)return window.pdfjsLib;
+ await new Promise((resolve,reject)=>{let s=document.createElement("script");s.src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js";s.onload=resolve;s.onerror=()=>reject(new Error("A PDF-olvasó betöltése nem sikerült. Ellenőrizd az internetkapcsolatot."));document.head.appendChild(s)});
+ window.pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+ return window.pdfjsLib;
+}
+$("invoiceFile").addEventListener("change",async e=>{
+ const file=e.target.files[0];if(!file)return;
+ $("invoiceStatus").textContent="Számla feldolgozása…";$("invoicePreview").hidden=true;pendingInvoice=null;
+ try{
+  const pdfjs=await loadPdfJs(),pdf=await pdfjs.getDocument({data:await file.arrayBuffer()}).promise;let all="";
+  for(let p=1;p<=pdf.numPages;p++){const page=await pdf.getPage(p),content=await page.getTextContent();all+="\\n"+content.items.map(i=>i.str).join(" ");}
+  const v=parseMvmInvoice(all);pendingInvoice=v;
+  $("invPeriod").textContent=v.periodStart+" – "+v.periodEnd;$("invUsage").textContent=fmt(v.usage,0)+" m³";$("invStart").textContent=fmt(v.start,0)+" m³";$("invEnd").textContent=fmt(v.end,0)+" m³";$("invCorrected").textContent=fmt(v.corrected,2)+" m³";$("invMJ").textContent=fmt(v.mj,0)+" MJ";
+  const latest=data.slice().sort((a,b)=>a.date.localeCompare(b.date)).at(-1);
+  $("invNote").textContent=latest&&v.periodEnd<latest.date?"Ez régebbi számla, mint a legutóbbi naplózott mérés ("+latest.date+"). A számla külön kerül mentésre, a frissebb mérőállásodat nem írja felül.": "A számla záró mérőállása új mérésként is hozzáadható, ha az időpontja frissebb a naplódban szereplő utolsó mérésnél.";
+  $("invoicePreview").hidden=false;$("invoiceStatus").textContent="Sikeres beolvasás: "+pdf.numPages+" oldal.";
+ }catch(err){$("invoiceStatus").textContent="Nem sikerült feldolgozni: "+err.message+" A szkennelt/fotózott PDF-ekhez OCR-támogatás szükséges.";}
+});
+$("saveInvoice").onclick=()=>{
+ if(!pendingInvoice)return;
+ const v=pendingInvoice;
+ if(invoices.some(x=>x.invoiceNo&&x.invoiceNo===v.invoiceNo)){alert("Ez a számla már szerepel a mentett számlák között.");return;}
+ invoices.push(v);localStorage.setItem("gastracker_invoices",JSON.stringify(invoices));
+ const latest=data.slice().sort((a,b)=>a.date.localeCompare(b.date)).at(-1);
+ if(!latest||v.periodEnd>latest.date){
+  if(!data.some(x=>x.date===v.periodEnd))data.push({date:v.periodEnd,meter:v.end,flow:null,room:null,note:"Számlából importált záró mérőállás"});
+  data.sort((a,b)=>a.date.localeCompare(b.date));localStorage.setItem("gastracker_readings",JSON.stringify(data));
+ }
+ $("invoiceStatus").textContent="A számla mentve.";pendingInvoice=null;$("invoicePreview").hidden=true;$("invoiceFile").value="";renderInvoices();render();
+};
+$("cancelInvoice").onclick=()=>{$("invoicePreview").hidden=true;pendingInvoice=null;$("invoiceFile").value="";};
+function renderInvoices(){
+ $("invoiceHistory").innerHTML=invoices.length?"Mentett számlák: "+invoices.map(v=>v.periodStart+" – "+v.periodEnd+" · "+fmt(v.usage,0)+" m³ ("+fmt(v.mj,0)+" MJ)").join("<br>"):"Még nincs importált számla.";
+}
+renderInvoices();
 </script></body></html>
