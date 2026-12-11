@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14251f">
+  <meta name="description" content="Gázfogyasztás-napló és havi prognózis">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <title>GasTracker</title>
+  <style>
+    :root{color-scheme:dark;--bg:#101916;--panel:#192620;--panel2:#22332b;--text:#edf5ef;--muted:#a9b9ae;--green:#76d6a0;--line:#34483c;--orange:#f2bd70}
+    *{box-sizing:border-box}body{margin:0;background:linear-gradient(160deg,#14251f,#0e1512 55%);color:var(--text);font:16px system-ui,-apple-system,Segoe UI,sans-serif}
+    main{max-width:850px;margin:auto;padding:20px 16px 48px}.top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:6px 0 20px}
+    h1{font-size:27px;margin:0}h2{font-size:18px;margin:0 0 14px}p{color:var(--muted);line-height:1.45}
+    .pill{border:1px solid var(--line);border-radius:999px;padding:6px 10px;color:var(--green);font-size:12px}
+    .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.card{background:rgba(25,38,32,.96);border:1px solid var(--line);border-radius:18px;padding:16px;margin:12px 0}
+    .metric small,.muted{color:var(--muted)}.metric strong{display:block;font-size:26px;margin-top:5px;font-variant-numeric:tabular-nums}
+    .green{color:var(--green)}.orange{color:var(--orange)}label{display:block;color:var(--muted);font-size:13px;margin:12px 0 6px}
+    input,select,button{font:inherit}input,select{width:100%;padding:12px;border-radius:11px;border:1px solid var(--line);background:#101a15;color:var(--text)}
+    button{border:0;border-radius:11px;padding:12px 15px;background:var(--green);color:#102017;font-weight:700;cursor:pointer}
+    button.secondary{background:var(--panel2);color:var(--text);border:1px solid var(--line)}button.danger{background:#56352d;color:#ffe4d8}
+    .row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.row>*{flex:1}
+    .bar{height:12px;background:#34483c;border-radius:20px;overflow:hidden;margin:12px 0}.bar span{display:block;height:100%;background:var(--green)}
+    canvas{width:100%;height:220px;display:block}.tablewrap{overflow:auto}table{width:100%;border-collapse:collapse;font-size:14px}td,th{text-align:left;padding:9px 7px;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--muted);font-weight:500}
+    .hint{font-size:12px;color:var(--muted)}.actions{display:flex;gap:8px;flex-wrap:wrap}.actions button{flex:1}
+    @media(min-width:650px){.grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}}
+  </style>
+</head>
+<body>
+<main>
+  <header class="top"><div><h1>GasTracker</h1><p style="margin:4px 0 0">Gázfogyasztás és fűtési prognózis</p></div><span class="pill">offline-képes</span></header>
+  <section class="grid three">
+    <div class="card metric"><small>Legutóbbi mérőállás</small><strong id="lastMeter">11 756,790</strong><small>m³</small></div>
+    <div class="card metric"><small>Legutóbbi napi átlag</small><strong id="lastDaily">8,78</strong><small>m³ / nap</small></div>
+    <div class="card metric"><small>Aktuális előremenő</small><strong id="flowMetric">63 °C</strong><small>beállítás</small></div>
+  </section>
+  <section class="card">
+    <h2>Havi fogyasztási prognózis</h2>
+    <div class="grid">
+      <div><label for="daily">Napi alapfogyasztás (m³)</label><input id="daily" type="number" min="0" step="0.1" value="8.78"></div>
+      <div><label for="days">Időtáv (nap)</label><input id="days" type="number" min="1" max="90" value="30"></div>
+      <div><label for="weather">Időjárási szorzó</label><select id="weather"><option value="0.8">Enyhébb (−20%)</option><option value="0.9">Enyhén enyhébb (−10%)</option><option value="1" selected>Hasonló időjárás</option><option value="1.1">Hidegebb (+10%)</option><option value="1.2">Jóval hidegebb (+20%)</option><option value="1.35">Nagyon hideg (+35%)</option></select></div>
+      <div><label for="flow">Előremenő víz (°C)</label><select id="flow"><option>55</option><option>60</option><option selected>63</option><option>66</option></select></div>
+    </div>
+    <div class="card" style="background:#101a15;margin:15px 0 0">
+      <small class="muted">Becsült fogyasztás</small><div style="font-size:34px;font-weight:750" class="green" id="forecast">263,4 m³</div>
+      <div class="grid"><div><small class="muted">Energia</small><strong id="energy">9 504 MJ</strong></div><div><small class="muted">Várható mérőállás</small><strong id="endMeter">12 020,2 m³</strong></div></div>
+      <p class="hint">A prognózis a kiválasztott napi átlag és időjárási szorzó szorzatából készül. A vízhőmérséklet önmagában nem módosítja automatikusan a fogyasztási becslést.</p>
+    </div>
+    <canvas id="forecastChart" width="760" height="220" aria-label="Kumulált prognózis grafikon"></canvas>
+  </section>
+  <section class="card">
+    <h2>Kedvezményes keret figyelése</h2>
+    <div class="grid">
+      <div><label for="annual">Éves kedvezményes keret (m³-egyenérték)</label><input id="annual" type="number" value="1729"></div>
+      <div><label for="heatingValue">Fűtőérték (MJ/m³)</label><input id="heatingValue" type="number" step="0.01" value="35.28"></div>
+      <div><label for="correction">Korrekciós tényező</label><input id="correction" type="number" step="0.0001" value="1.0219"></div>
+      <div><label for="annualUsed">Augusztus 1. óta fogyasztott gáz (m³)</label><input id="annualUsed" type="number" step="0.001" value="364.712"></div>
+    </div>
+    <div class="bar"><span id="budgetBar" style="width:21.1%"></span></div>
+    <div class="row"><strong id="budgetUsed">21,1% felhasználva</strong><strong id="budgetRemaining" class="green">1 364,3 m³ névleges maradék</strong></div>
+    <p class="hint">Ez csak éves keret-arányos tájékoztató becslés. A tényleges kedvezményes elszámolás az MVM napi/havi mennyiségi elosztásától és MJ-adatoktól függ.</p>
+  </section>
+  <section class="card">
+    <h2>Új mérőállás rögzítése</h2>
+    <div class="grid">
+      <div><label for="readDate">Leolvasás dátuma</label><input id="readDate" type="date"></div>
+      <div><label for="meter">Mérőállás (m³)</label><input id="meter" type="number" step="0.001" placeholder="pl. 11756.790"></div>
+    </div>
+    <div class="row">
+      <div><label for="flowRead">Előremenő (°C)</label><select id="flowRead"><option>55</option><option>60</option><option selected>63</option><option>66</option></select></div>
+      <div><label for="room">Benti hőmérséklet (°C)</label><input id="room" type="number" step="0.1" value="22"></div>
+      <div><label for="outdoor">Kinti átlag (°C)</label><input id="outdoor" type="number" step="0.1" placeholder="opcionális"></div>
+    </div>
+    <label for="note">Megjegyzés (opcionális)</label><input id="note" placeholder="pl. hideg hét, 63 °C előremenő">
+    <div class="actions" style="margin-top:14px"><button id="addReading">Mérés mentése</button><button class="secondary" id="export">Adatok exportálása</button><button class="secondary" id="importBtn">Importálás</button><input id="importFile" type="file" accept="application/json" hidden></div>
+  </section>
+  <section class="card">
+    <h2>Fogyasztási előzmények</h2>
+    <div class="tablewrap"><table><thead><tr><th>Dátum</th><th>Mérőállás</th><th>Időszak</th><th>Napi átlag</th><th>Előremenő</th></tr></thead><tbody id="history"></tbody></table></div>
+    <div class="actions" style="margin-top:14px"><button class="secondary" id="reset">Alapadatok visszaállítása</button></div>
+    <p class="hint">Az adatok ezen az eszközön, a böngésző tárhelyén tárolódnak. Exportálj időnként biztonsági másolatot.</p>
+  </section>
+  <p class="hint">GasTracker – személyes becslőeszköz, nem hivatalos MVM számlázási kalkulátor.</p>
+</main>
+<script>
+const initial = [
+ {date:"2026-10-14",meter:11392.078,flow:null,room:null,outdoor:null,note:"Kiinduló mérés"},
+ {date:"2026-11-27",meter:11622.535,flow:60,room:22,outdoor:null,note:"60 °C-os időszak"},
+ {date:"2026-12-06",meter:11712.890,flow:66,room:22,outdoor:null,note:"66 °C-os teszthét"},
+ {date:"2026-12-11",meter:11756.790,flow:63,room:22,outdoor:null,note:"63 °C-ra visszaállítva"}
+];
+const $=id=>document.getElementById(id);
+let readings=JSON.parse(localStorage.getItem("gastracker_readings")||"null")||initial;
+const fmt=(n,d=1)=>Number(n).toLocaleString("hu-HU",{minimumFractionDigits:d,maximumFractionDigits:d});
+function save(){localStorage.setItem("gastracker_readings",JSON.stringify(readings));render();}
+function render(){
+ readings.sort((a,b)=>a.date.localeCompare(b.date));
+ const last=readings[readings.length-1]; $("lastMeter").textContent=fmt(last.meter,3);
+ $("flowMetric").textContent=(last.flow||63)+" °C";
+ if(readings.length>1){let prev=readings[readings.length-2],days=(new Date(last.date)-new Date(prev.date))/86400000;$("lastDaily").textContent=fmt((last.meter-prev.meter)/days,2);}
+ const daily=Number($("daily").value)||0,days=Number($("days").value)||30,w=Number($("weather").value)||1,fc=daily*days*w;
+ $("forecast").textContent=fmt(fc,1)+" m³";$("energy").textContent=fmt(fc*Number($("heatingValue").value)*Number($("correction").value),0)+" MJ";
+ $("endMeter").textContent=fmt(last.meter+fc,1)+" m³";
+ const annual=Number($("annual").value)||1729,used=Number($("annualUsed").value)||0,pct=Math.min(100,used/annual*100);
+ $("budgetBar").style.width=pct+"%";$("budgetUsed").textContent=fmt(pct,1)+"% felhasználva";
+ $("budgetRemaining").textContent=fmt(Math.max(0,annual-used),1)+" m³ névleges maradék";
+ $("history").innerHTML=readings.map((r,i)=>{let diff="",avg="";if(i){let p=readings[i-1],d=(new Date(r.date)-new Date(p.date))/86400000;diff=fmt(r.meter-p.meter,3)+" m³";avg=fmt((r.meter-p.meter)/d,2)+" m³/nap";}return `<tr><td>${r.date}</td><td>${fmt(r.meter,3)}</td><td>${diff}</td><td>${avg}</td><td>${r.flow? r.flow+" °C":"—"}</td></tr>`}).reverse().join("");
+ draw(fc,days,w);
+}
+function draw(total,days,w){let c=$("forecastChart"),ctx=c.getContext("2d"),W=c.width,H=c.height;ctx.clearRect(0,0,W,H);ctx.strokeStyle="#34483c";ctx.fillStyle="#a9b9ae";ctx.font="13px system-ui";for(let i=0;i<5;i++){let y=20+i*(H-45)/4;ctx.beginPath();ctx.moveTo(45,y);ctx.lineTo(W-12,y);ctx.stroke();}ctx.fillText("m³",8,15);let max=total||1;ctx.strokeStyle="#76d6a0";ctx.lineWidth=3;ctx.beginPath();for(let i=0;i<=days;i++){let x=45+i/days*(W-65),y=H-25-(i/days*total)/max*(H-55);i?ctx.lineTo(x,y):ctx.moveTo(x,y);}ctx.stroke();ctx.fillText("1. nap",45,H-5);ctx.fillText(days+" nap",W-75,H-5);ctx.fillText(fmt(total,0)+" m³",W-115,18);}
+["daily","days","weather","flow","annual","heatingValue","correction","annualUsed"].forEach(id=>$(id).addEventListener("input",render));
+$("addReading").onclick=()=>{let date=$("readDate").value,meter=Number($("meter").value);if(!date||!meter||!Number.isFinite(meter)){alert("Adj meg érvényes dátumot és mérőállást.");return;}if(readings.some(r=>r.date===date)){if(!confirm("Erre a dátumra már van mérés. Felülírjuk?"))return;readings=readings.filter(r=>r.date!==date);}readings.push({date,meter,flow:Number($("flowRead").value),room:Number($("room").value)||null,outdoor:$("outdoor").value?Number($("outdoor").value):null,note:$("note").value});$("meter").value="";$("note").value="";save();};
+$("export").onclick=()=>{let blob=new Blob([JSON.stringify(readings,null,2)],{type:"application/json"}),a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="gastracker-adatok.json";a.click();URL.revokeObjectURL(a.href);};
+$("importBtn").onclick=()=>$("importFile").click();
+$("importFile").onchange=async e=>{try{let data=JSON.parse(await e.target.files[0].text());if(!Array.isArray(data))throw Error();readings=data;save();}catch{alert("Nem sikerült beolvasni a JSON fájlt.");}};
+$("reset").onclick=()=>{if(confirm("Visszaállítod az alap mérési adatokat? A saját bejegyzések elvesznek, ha nem exportáltad őket.")){readings=initial.slice();save();}};
+$("readDate").value=new Date().toISOString().slice(0,10);render();
+if("serviceWorker" in navigator && location.protocol.startsWith("http"))navigator.serviceWorker.register("./sw.js").catch(()=>{});
+</script>
+</body></html>
